@@ -41,11 +41,11 @@ Exit an older ChromeConsentGuard instance first. The new project intentionally s
 
 The build uses the Windows .NET Framework compiler without NuGet dependencies. The full test suite uses synthetic cross-process WinForms fixtures, never a real Chrome permission prompt. CI runs the non-interactive suite only.
 
-The v1.0.1 Windows test suite passed all 138 checks, including 72 unit checks. In a separate Chrome 156.0.8078.80 test profile, three debugging connections succeeded and Chrome DevTools MCP 1.12.0 returned the test page through `--autoConnect` and `list_pages`.
+The v1.1.0 Windows test suite passed all 155 checks, including 86 unit checks and a cross-process COM UIA3 memory-stability regression check (no real Chrome authorization was clicked in this run). In an earlier v1.0.1 test profile on Chrome 156.0.8078.80, three debugging connections succeeded and Chrome DevTools MCP 1.12.0 returned the test page through `--autoConnect` and `list_pages`.
 
 ## Behavior and limits
 
-- Event-driven WinEvent hooks, dedicated MTA UIA worker, no periodic window scan.
+- Event-driven WinEvent hooks, dedicated MTA native COM UIA3 worker (`CUIAutomation` + `CacheRequest` with deterministic COM release), no periodic window scan.
 - Exact executable/window/dialog checks; webpage Document nodes are excluded.
 - Default observe-only; temporary and persistent modes require the user's in-app confirmation.
 - One attempt per UIA button identity; no mouse, keyboard, or repeated-input fallback.

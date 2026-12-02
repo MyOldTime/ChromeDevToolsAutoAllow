@@ -32,7 +32,7 @@
 
 ## 功能
 
-- `SetWinEventHook` 事件监听，专用 MTA 线程读取 Windows UI Automation；没有常驻定时窗口扫描。
+- `SetWinEventHook` 事件监听，专用 MTA 线程通过原生 COM UIA3（`CUIAutomation` + `CacheRequest`）读取授权框并确定性释放 COM 引用；没有常驻定时窗口扫描。
 - 校验目标 Chrome 路径、原生窗口类、中英文标题、提示文本及按钮；不遍历网页 Document。
 - 仅检测 / 临时 10 分钟 / 用户确认后保存的永久模式。
 - 同一按钮按进程与 UIA RuntimeId 去重，不做重复输入或鼠标、键盘兜底。
@@ -43,7 +43,7 @@
 
 ## 下载与运行
 
-从本仓库的 **Releases** 页面下载 `ChromeDevToolsAutoAllow-v1.0.1-windows-x64.zip`，解压到可写目录，运行 `ChromeDevToolsAutoAllow.exe`。
+从本仓库的 **Releases** 页面下载 `ChromeDevToolsAutoAllow-v1.1.0-windows-x64.zip`，解压到可写目录，运行 `ChromeDevToolsAutoAllow.exe`。
 
 - 目标环境：Windows x64、.NET Framework 4.8、桌面版 Google Chrome。
 - 发布包不含个人 `settings.ini`，首次启动保持仅检测。
@@ -68,8 +68,8 @@
 ## 验证状态与限制
 
 - 首发基于旧项目 ChromeConsentGuard v1.2.1，重新命名为独立项目 **v1.0.0**，不表示功能回退。
-- v1.0.1 在 Windows x64 上通过 **138 项**检查，其中包含 **72 项**单元检查。
-- 在 Chrome 156.0.8078.80 的独立测试配置中，连续 3 次调试连接成功，Chrome DevTools MCP 1.12.0 通过 `--autoConnect` 成功执行了 `list_pages`。
+- v1.1.0 在 Windows x64 上通过 **155 项**检查，其中包含 **86 项**单元检查（含跨进程 UIA 内存稳定性回归检查）。
+- v1.0.1 曾在 Chrome 156.0.8078.80 的独立测试配置中验证过 3 次连续调试连接（Chrome DevTools MCP 1.12.0 `--autoConnect`）；v1.1.0 本轮未重新执行真实 Chrome 在线授权联调。
 - `INVOKE_RETURNED` 不代表授权成功；`DIALOG_DISMISSED` 不代表 MCP 已连接。
 - UIA 提供方可能阻塞，有限等待不是外部调用的硬超时。原生 UI、语言或 Chrome 版本变化可能导致识别失败。
 - 永久模式仍受单次运行 256 次尝试的保护上限约束；退出不撤销 Chrome 已有的调试连接。

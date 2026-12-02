@@ -1,6 +1,6 @@
 # ChromeDevToolsAutoAllow 使用说明
 
-本指南适用于 **v1.0.1**，运行环境为 Windows x64 和 .NET Framework 4.8。
+本指南适用于 **v1.1.0**，运行环境为 Windows x64 和 .NET Framework 4.8。
 
 ## 启动
 

@@ -16,14 +16,12 @@ if ((Get-Content -LiteralPath $assemblyInfo -Raw) -notmatch ('AssemblyVersion\("
 $appIcon = Join-Path $root 'assets\app.ico'
 $trayIcon = Join-Path $root 'assets\tray.ico'
 if (!(Test-Path -LiteralPath $appIcon) -or !(Test-Path -LiteralPath $trayIcon)) { & (Join-Path $PSScriptRoot 'build-icons.ps1') }
-$references = @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll',
-    (Join-Path $framework 'WPF\UIAutomationClient.dll'),
-    (Join-Path $framework 'WPF\UIAutomationTypes.dll'),
-    (Join-Path $framework 'WPF\WindowsBase.dll'))
+$appReferences = @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll')
 $common = @('/nologo','/platform:x64','/optimize+','/warn:4','/warnaserror+')
-foreach ($reference in $references) { $common += '/reference:' + $reference }
+$appCommon = $common + @()
+foreach ($reference in $appReferences) { $appCommon += '/reference:' + $reference }
 $exe = Join-Path $out 'ChromeDevToolsAutoAllow.exe'
-$appArgs = $common + @('/target:winexe', ('/out:' + $exe),
+$appArgs = $appCommon + @('/target:winexe', ('/out:' + $exe),
     ('/win32manifest:' + (Join-Path $root 'src\ChromeDevToolsAutoAllow\app.manifest')),
     ('/win32icon:' + $appIcon),
     ('/resource:' + $appIcon + ',ChromeDevToolsAutoAllow.AppIcon'),
@@ -32,9 +30,10 @@ $appArgs = $common + @('/target:winexe', ('/out:' + $exe),
 & $csc @appArgs
 if ($LASTEXITCODE -ne 0) { throw "Application compilation failed: $LASTEXITCODE" }
 if (!$SkipTests) {
-    $testArgs = $common + @('/target:exe', ('/out:' + (Join-Path $out 'ChromeDevToolsAutoAllow.Tests.exe')),
+    $testArgs = $appCommon + @('/target:exe', ('/out:' + (Join-Path $out 'ChromeDevToolsAutoAllow.Tests.exe')),
         ('/reference:' + $exe),
         '/reference:System.Xaml.dll',
+        ('/reference:' + (Join-Path $framework 'WPF\WindowsBase.dll')),
         ('/reference:' + (Join-Path $framework 'WPF\PresentationCore.dll')),
         ('/reference:' + (Join-Path $framework 'WPF\PresentationFramework.dll')),
         ('/reference:' + (Join-Path $framework 'WPF\WindowsFormsIntegration.dll')),

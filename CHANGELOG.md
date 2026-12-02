@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.0] - 2026-12-02
+
+- 彻底修复长期运行后 Windows 原生 `UIAutomationCore.dll` 堆内存持续增长的问题：将托管 `.NET Framework` `UIAutomationClient`（`System.Windows.Automation`）替换为原生 COM UIA3（`CUIAutomation` / `IUIAutomation`），配合 `IUIAutomationCacheRequest` 批量缓存属性与 `Marshal.FinalReleaseComObject` 确定性释放所有 COM 元素，移除生产程序对 `UIAutomationClient`、`UIAutomationTypes` 与 `WindowsBase` 的依赖。
+- 优化事件过滤与进程校验：对 `EVENT_OBJECT_NAMECHANGE`（`0x800C`）先通过顶层窗口标题匹配筛选，避免日常切换 Chrome 标签页或网页标题变动触发全树 UIA 扫描；前台切换（`0x0003`）改为单次检查；进程路径校验改用 `QueryFullProcessImageNameW` 替代 `Process.MainModule` 全模块枚举。
+- 新增零旧版 UIA/WPF 程序集依赖检查、事件过滤单元测试及 120 次跨进程 UIA 内存稳定性回归测试（Windows x64 完整 suite **155/155**，其中单元测试 **86/86**）。
+
 ## [1.0.1] - 2026-11-04
 
 - 2026-11-05 修订后重新发布。托盘状态标题、启动提示和重复启动提示统一从应用程序集读取版本号。

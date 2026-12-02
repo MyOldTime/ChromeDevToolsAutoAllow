@@ -9,7 +9,6 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using System.Windows.Automation;
 using System.Windows.Forms;
 
 namespace ChromeDevToolsAutoAllow
@@ -83,8 +82,39 @@ namespace ChromeDevToolsAutoAllow
         [DllImport("user32.dll")] internal static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
         [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int GetWindowTextLength(IntPtr hwnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int maxCount);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder exeName, ref uint size);
         internal static string ClassName(IntPtr hwnd) { var b = new StringBuilder(256); GetClassName(hwnd, b, b.Capacity); return b.ToString(); }
+        internal static string WindowText(IntPtr hwnd)
+        {
+            int len = GetWindowTextLength(hwnd);
+            if (len <= 0) return "";
+            var b = new StringBuilder(Math.Min(len + 1, 512));
+            GetWindowText(hwnd, b, b.Capacity);
+            return b.ToString();
+        }
         internal static int Pid(IntPtr hwnd) { uint p; GetWindowThreadProcessId(hwnd, out p); return (int)p; }
+        internal static bool TryGetProcessImagePath(int pid, out string path)
+        {
+            path = null;
+            IntPtr h = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+            if (h == IntPtr.Zero) return false;
+            try
+            {
+                uint exitCode;
+                if (!GetExitCodeProcess(h, out exitCode) || exitCode != 259U) return false;
+                uint cap = 1024;
+                var sb = new StringBuilder((int)cap);
+                if (!QueryFullProcessImageName(h, 0, sb, ref cap) || cap == 0) return false;
+                path = sb.ToString();
+                return path.Length > 0;
+            }
+            finally { CloseHandle(h); }
+        }
     }
 
     internal sealed class Log : IDisposable
@@ -131,8 +161,9 @@ namespace ChromeDevToolsAutoAllow
             if (pid == 0 || !NativeCandidate(hwnd) || (fixturePid != 0 && pid != fixturePid)) return false;
             try
             {
-                using (var p = Process.GetProcessById(pid))
-                    return !p.HasExited && String.Equals(System.IO.Path.GetFullPath(p.MainModule.FileName), Path, StringComparison.OrdinalIgnoreCase);
+                string imagePath;
+                if (!Native.TryGetProcessImagePath(pid, out imagePath)) return false;
+                return String.Equals(System.IO.Path.GetFullPath(imagePath), Path, StringComparison.OrdinalIgnoreCase);
             }
             catch { return false; } // Inaccessible, elevated or exited process: fail closed.
         }
@@ -148,44 +179,218 @@ namespace ChromeDevToolsAutoAllow
         }
     }
 
+    internal static class UiaIds
+    {
+        internal const int Button = 50000;
+        internal const int Text = 50020;
+        internal const int Document = 50030;
+        internal const int Window = 50032;
+
+        internal const int ProcessId = 30002;
+        internal const int ControlType = 30003;
+        internal const int Name = 30005;
+        internal const int IsEnabled = 30010;
+        internal const int ClassName = 30012;
+        internal const int IsOffscreen = 30022;
+
+        internal const int InvokePattern = 10000;
+        internal const int ElementNotAvailable = unchecked((int)0x80040201);
+        internal const int InvalidWindowHandle = unchecked((int)0x80070578);
+    }
+
+    [ComImport, Guid("30CBE57D-D9D0-452A-AB13-7AC5AC4825EE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IUIAutomation
+    {
+        void _s3(); void _s4(); void _s5();
+        [return: MarshalAs(UnmanagedType.Interface)] IUIAutomationElement ElementFromHandle(IntPtr hwnd);
+        void _s7(); void _s8(); void _s9();
+        [return: MarshalAs(UnmanagedType.Interface)] IUIAutomationElement ElementFromHandleBuildCache(IntPtr hwnd, IUIAutomationCacheRequest cacheRequest);
+        void _s11(); void _s12(); void _s13(); void _s14(); void _s15();
+        [return: MarshalAs(UnmanagedType.Interface)] IUIAutomationTreeWalker get_RawViewWalker();
+        void _s17(); void _s18(); void _s19();
+        [return: MarshalAs(UnmanagedType.Interface)] IUIAutomationCacheRequest CreateCacheRequest();
+    }
+
+    [ComImport, Guid("FF48DBA4-60EF-4201-AA87-54103EEF594E")]
+    internal class CUIAutomation { }
+
+    [ComImport, Guid("B32A92B5-BC25-4078-9C08-D7EE95C48E03"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IUIAutomationCacheRequest
+    {
+        void AddProperty(int propertyId);
+        void AddPattern(int patternId);
+    }
+
+    [ComImport, Guid("4042C624-389C-4AFC-A630-9DF854A541FC"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IUIAutomationTreeWalker
+    {
+        void _s3(); void _s4(); void _s5(); void _s6(); void _s7(); void _s8(); void _s9();
+        [return: MarshalAs(UnmanagedType.Interface)] IUIAutomationElement GetFirstChildElementBuildCache(IUIAutomationElement element, IUIAutomationCacheRequest cacheRequest);
+        void _s11();
+        [return: MarshalAs(UnmanagedType.Interface)] IUIAutomationElement GetNextSiblingElementBuildCache(IUIAutomationElement element, IUIAutomationCacheRequest cacheRequest);
+    }
+
+    [ComImport, Guid("D22108AA-8AC5-49A5-837B-37BBB3D7591E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IUIAutomationElement
+    {
+        void _s3();
+        [return: MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_I4)] int[] GetRuntimeId();
+        void _s5(); void _s6(); void _s7(); void _s8(); void _s9(); void _s10(); void _s11(); void _s12(); void _s13(); void _s14(); void _s15();
+        [return: MarshalAs(UnmanagedType.IUnknown)] object GetCurrentPattern(int patternId);
+        void _s17(); void _s18(); void _s19();
+        int get_CurrentProcessId();
+        void _s21(); void _s22(); void _s23(); void _s24(); void _s25(); void _s26(); void _s27(); void _s28(); void _s29();
+        void _s30(); void _s31(); void _s32(); void _s33(); void _s34(); void _s35(); void _s36(); void _s37();
+        int get_CurrentIsOffscreen();
+        void _s39(); void _s40(); void _s41(); void _s42(); void _s43(); void _s44(); void _s45(); void _s46(); void _s47(); void _s48(); void _s49();
+        void _s50(); void _s51();
+        int get_CachedProcessId();
+        int get_CachedControlType();
+        void _s54();
+        [return: MarshalAs(UnmanagedType.BStr)] string get_CachedName();
+        void _s56(); void _s57(); void _s58(); void _s59();
+        int get_CachedIsEnabled();
+        void _s61();
+        [return: MarshalAs(UnmanagedType.BStr)] string get_CachedClassName();
+        void _s63(); void _s64(); void _s65(); void _s66(); void _s67(); void _s68(); void _s69();
+        int get_CachedIsOffscreen();
+    }
+
+    [ComImport, Guid("FB377FBE-8EA6-46D5-9C73-6499642D3059"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IUIAutomationInvokePattern
+    {
+        void Invoke();
+    }
+
+    internal sealed class UiaSession : IDisposable
+    {
+        internal readonly IUIAutomation Automation;
+        internal readonly IUIAutomationCacheRequest Cache;
+        internal readonly IUIAutomationTreeWalker Walker;
+        private bool disposed;
+        internal UiaSession()
+        {
+            Automation = (IUIAutomation)new CUIAutomation();
+            Cache = Automation.CreateCacheRequest();
+            Cache.AddProperty(UiaIds.ProcessId);
+            Cache.AddProperty(UiaIds.ControlType);
+            Cache.AddProperty(UiaIds.Name);
+            Cache.AddProperty(UiaIds.IsEnabled);
+            Cache.AddProperty(UiaIds.ClassName);
+            Cache.AddProperty(UiaIds.IsOffscreen);
+            Walker = Automation.get_RawViewWalker();
+        }
+        internal static void Release(object comObject)
+        {
+            if (comObject != null && Marshal.IsComObject(comObject)) Marshal.FinalReleaseComObject(comObject);
+        }
+        internal static bool IsElementNotAvailable(COMException e)
+        {
+            return e.ErrorCode == UiaIds.ElementNotAvailable || e.ErrorCode == UiaIds.InvalidWindowHandle;
+        }
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            Release(Walker);
+            Release(Cache);
+            Release(Automation);
+        }
+    }
+
+    internal sealed class UiaSnapshot : IDisposable
+    {
+        internal readonly Node Root;
+        private readonly List<IUIAutomationElement> owned;
+        private bool disposed;
+        internal UiaSnapshot(Node root, List<IUIAutomationElement> elements)
+        {
+            Root = root;
+            owned = elements;
+        }
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            for (int i = owned.Count - 1; i >= 0; i--) UiaSession.Release(owned[i]);
+            owned.Clear();
+        }
+    }
+
     internal sealed class Node
     {
         internal string Name = "";
         internal int Type;
         internal int Pid;
         internal bool Enabled = true, Visible = true;
-        internal AutomationElement Element;
+        internal IUIAutomationElement Element;
         internal readonly List<Node> Children = new List<Node>();
-        internal static bool IsDocument(int type) { return type == ControlType.Document.Id; }
+        internal static bool IsDocument(int type) { return type == UiaIds.Document; }
     }
 
     internal sealed class Reader
     {
         private int count;
         private Stopwatch clock;
+        private readonly UiaSession session;
         private readonly int pid;
-        internal Reader(int processId) { pid = processId; }
-        internal Node Read(IntPtr hwnd)
+        private readonly List<IUIAutomationElement> owned = new List<IUIAutomationElement>();
+        internal Reader(UiaSession uiaSession, int processId) { session = uiaSession; pid = processId; }
+        internal UiaSnapshot Read(IntPtr hwnd)
         {
             count = 0; clock = Stopwatch.StartNew();
-            return ReadOne(AutomationElement.FromHandle(hwnd), 0);
+            try
+            {
+                IUIAutomationElement rootElement = session.Automation.ElementFromHandleBuildCache(hwnd, session.Cache);
+                if (rootElement == null) return new UiaSnapshot(null, owned);
+                owned.Add(rootElement);
+                Node root = ReadOne(rootElement, 0);
+                return new UiaSnapshot(root, owned);
+            }
+            catch (COMException e)
+            {
+                ReleaseOwned();
+                if (UiaSession.IsElementNotAvailable(e)) return new UiaSnapshot(null, owned);
+                throw;
+            }
+            catch
+            {
+                ReleaseOwned();
+                throw;
+            }
         }
-        private Node ReadOne(AutomationElement e, int depth)
+        private void ReleaseOwned()
+        {
+            for (int i = owned.Count - 1; i >= 0; i--) UiaSession.Release(owned[i]);
+            owned.Clear();
+        }
+        private Node ReadOne(IUIAutomationElement e, int depth)
         {
             if (e == null) return null;
             if (++count > 400 || depth > 18 || clock.ElapsedMilliseconds > 2000)
                 throw new InvalidOperationException("UIA snapshot budget exceeded; no approval attempted.");
-            var info = e.Current;
-            if (info.ProcessId != pid) return null;
-            var n = new Node { Name = info.Name ?? "", Type = info.ControlType.Id, Pid = info.ProcessId, Enabled = info.IsEnabled, Visible = !info.IsOffscreen, Element = e };
+            int elementPid = e.get_CachedProcessId();
+            if (elementPid != pid) return null;
+            int type = e.get_CachedControlType();
+            string className = e.get_CachedClassName() ?? "";
             // Never traverse webpage content. ARIA dialogs inside a page are not browser consent.
-            if (Node.IsDocument(n.Type) || info.ClassName == "Chrome_RenderWidgetHostHWND") return null;
-            if (!n.Visible) return n;
-            var walker = TreeWalker.RawViewWalker;
-            for (var child = walker.GetFirstChild(e); child != null; child = walker.GetNextSibling(child))
+            if (Node.IsDocument(type) || className == "Chrome_RenderWidgetHostHWND") return null;
+            var n = new Node
             {
+                Name = e.get_CachedName() ?? "",
+                Type = type,
+                Pid = elementPid,
+                Enabled = e.get_CachedIsEnabled() != 0,
+                Visible = e.get_CachedIsOffscreen() == 0,
+                Element = e
+            };
+            if (!n.Visible) return n;
+            for (IUIAutomationElement child = session.Walker.GetFirstChildElementBuildCache(e, session.Cache); child != null;)
+            {
+                owned.Add(child);
                 var item = ReadOne(child, depth + 1);
                 if (item != null) n.Children.Add(item);
+                child = session.Walker.GetNextSiblingElementBuildCache(child, session.Cache);
             }
             return n;
         }
@@ -226,9 +431,9 @@ namespace ChromeDevToolsAutoAllow
             var result = new List<Match>();
             foreach (var n in nodes)
             {
-                if (n.Type == ControlType.Text.Id || n.Type == ControlType.Button.Id) continue;
+                if (n.Type == UiaIds.Text || n.Type == UiaIds.Button) continue;
                 // Title must be the container name or a direct text/header child, not any descendant.
-                if (!Title(n.Name) && !n.Children.Any(c => c.Visible && Title(c.Name) && c.Type == ControlType.Text.Id)) continue;
+                if (!Title(n.Name) && !n.Children.Any(c => c.Visible && Title(c.Name) && c.Type == UiaIds.Text)) continue;
                 var inside = new List<Node>(); Flatten(n, inside);
                 if (inside.Any(x => x.Pid != pid)) continue;
                 string text = String.Join("\n", inside.Select(x => x.Name).ToArray());
@@ -239,13 +444,45 @@ namespace ChromeDevToolsAutoAllow
                 bool chinese = text.Contains("外部应用") && text.Contains("完全控制") && text.Contains("Cookie") && text.Contains("受信任");
                 if (!english && !chinese) continue;
                 string allow = english ? "Allow" : "允许", cancel = english ? "Cancel" : "取消";
-                var yes = inside.Where(x => x.Type == ControlType.Button.Id && x.Name == allow).ToList();
-                var no = inside.Where(x => x.Type == ControlType.Button.Id && x.Name == cancel).ToList();
+                var yes = inside.Where(x => x.Type == UiaIds.Button && x.Name == allow).ToList();
+                var no = inside.Where(x => x.Type == UiaIds.Button && x.Name == cancel).ToList();
                 if (yes.Count != 1 || no.Count != 1 || !yes[0].Enabled || !no[0].Enabled) continue;
                 if (!result.Any(x => Object.ReferenceEquals(x.Allow, yes[0])))
                     result.Add(new Match { Dialog = n, Allow = yes[0], Language = english ? "en" : "zh-CN" });
             }
             return result;
+        }
+    }
+
+    internal static class EventFilter
+    {
+        internal static bool ShouldEnqueue(uint evt, int obj, int child, string windowTitle, out bool settleRetries)
+        {
+            settleRetries = false;
+            if (evt == 0x800C)
+            {
+                // Ignore ordinary Chrome tab/title name changes to avoid useless UIA tree scans.
+                if (obj != 0 || child != 0 || !Matcher.Title(windowTitle)) return false;
+                settleRetries = true;
+                return true;
+            }
+            if (evt == 0x8002)
+            {
+                if (obj != 0 && obj != -4) return false;
+                settleRetries = true;
+                return true;
+            }
+            if (evt == 0x0010)
+            {
+                settleRetries = true;
+                return true;
+            }
+            if (evt == 0x0003)
+            {
+                settleRetries = false;
+                return true;
+            }
+            return false;
         }
     }
 
@@ -398,7 +635,7 @@ namespace ChromeDevToolsAutoAllow
         private readonly Log log;
         private readonly object gate = new object();
         private readonly Queue<IntPtr> jobs = new Queue<IntPtr>();
-        private readonly HashSet<IntPtr> pending = new HashSet<IntPtr>();
+        private readonly Dictionary<IntPtr, bool> pending = new Dictionary<IntPtr, bool>();
         private readonly Dictionary<string, long> observed = new Dictionary<string, long>();
         private readonly Dictionary<string, long> invoked = new Dictionary<string, long>();
         private readonly Stopwatch clock = Stopwatch.StartNew();
@@ -444,7 +681,7 @@ namespace ChromeDevToolsAutoAllow
         internal void ScanExisting()
         {
             // Only at startup or an explicit tray action. Not periodic.
-            Native.EnumWindows(delegate(IntPtr h, IntPtr unused) { if (policy.NativeCandidate(h)) Enqueue(h); return true; }, IntPtr.Zero);
+            Native.EnumWindows(delegate(IntPtr h, IntPtr unused) { if (policy.NativeCandidate(h)) Enqueue(h, true); return true; }, IntPtr.Zero);
         }
         private void OnEvent(IntPtr hook, uint evt, IntPtr hwnd, int obj, int child, uint tid, uint time)
         {
@@ -452,59 +689,96 @@ namespace ChromeDevToolsAutoAllow
             {
                 Interlocked.Increment(ref Events);
                 if (stopping || hwnd == IntPtr.Zero) return;
-                // Ignore page text changes. Only top-level window name changes are useful here.
-                if (evt == 0x800C && (obj != 0 || child != 0)) return;
-                if (evt == 0x8002 && obj != 0 && obj != -4) return;
                 IntPtr root = Native.GetAncestor(hwnd, 2);
                 if (root == IntPtr.Zero) root = hwnd;
-                if (policy.NativeCandidate(root)) Enqueue(root);
+                if (!policy.NativeCandidate(root)) return;
+                string title = evt == 0x800C ? Native.WindowText(root) : "";
+                bool settleRetries;
+                if (EventFilter.ShouldEnqueue(evt, obj, child, title, out settleRetries)) Enqueue(root, settleRetries);
             }
             catch { Interlocked.Increment(ref Errors); } // Never unwind into user32.
         }
-        private void Enqueue(IntPtr hwnd)
+        private void Enqueue(IntPtr hwnd, bool settleRetries)
         {
+            bool shouldWake = false;
             lock (gate)
             {
-                if (stopping || pending.Contains(hwnd) || jobs.Count >= 32) return;
-                pending.Add(hwnd); jobs.Enqueue(hwnd); Interlocked.Increment(ref Queued);
+                if (stopping) return;
+                bool existing;
+                if (pending.TryGetValue(hwnd, out existing))
+                {
+                    if (settleRetries && !existing) pending[hwnd] = true;
+                    return;
+                }
+                if (jobs.Count >= 32) return;
+                pending[hwnd] = settleRetries;
+                jobs.Enqueue(hwnd);
+                Interlocked.Increment(ref Queued);
+                shouldWake = true;
             }
-            wake.Set();
+            if (shouldWake) wake.Set();
         }
         private void Work()
         {
-            while (!stopping)
+            UiaSession uia = null;
+            try
             {
-                IntPtr hwnd = IntPtr.Zero;
-                lock (gate) if (jobs.Count != 0) hwnd = jobs.Dequeue();
-                if (hwnd == IntPtr.Zero) { WaitHandle.WaitAny(new WaitHandle[] { wake, stop }); continue; }
-                try
+                uia = new UiaSession();
+                while (!stopping)
                 {
-                    // Bounded settling attempts after an event, not continuous polling.
-                    foreach (int delay in new int[] { 120, 300, 550 })
+                    IntPtr hwnd = IntPtr.Zero;
+                    lock (gate) if (jobs.Count != 0) hwnd = jobs.Dequeue();
+                    if (hwnd == IntPtr.Zero) { WaitHandle.WaitAny(new WaitHandle[] { wake, stop }); continue; }
+                    try
                     {
-                        if (stop.WaitOne(delay)) break;
-                        if (Inspect(hwnd)) break;
+                        // Bounded settling attempts after an event, not continuous polling.
+                        if (!stop.WaitOne(120) && !Inspect(uia, hwnd))
+                        {
+                            bool useRetries;
+                            lock (gate) useRetries = pending.ContainsKey(hwnd) && pending[hwnd];
+                            if (useRetries)
+                            {
+                                foreach (int delay in new int[] { 300, 550 })
+                                {
+                                    if (stop.WaitOne(delay)) break;
+                                    if (Inspect(uia, hwnd)) break;
+                                }
+                            }
+                        }
                     }
+                    catch (Exception e) { Interlocked.Increment(ref Errors); log.Write("ERROR", e.GetType().Name + ": " + e.Message); }
+                    finally { lock (gate) pending.Remove(hwnd); }
                 }
-                catch (Exception e) { Interlocked.Increment(ref Errors); log.Write("ERROR", e.GetType().Name + ": " + e.Message); }
-                finally { lock (gate) pending.Remove(hwnd); }
             }
+            catch (Exception e) { Interlocked.Increment(ref Errors); log.Write("ERROR", e.GetType().Name + ": " + e.Message); }
+            finally { if (uia != null) uia.Dispose(); }
         }
-        private bool Inspect(IntPtr hwnd)
+        private bool Inspect(UiaSession uia, IntPtr hwnd)
         {
             int pid;
             if (!policy.Verify(hwnd, out pid)) return true;
             Interlocked.Increment(ref Scans);
-            var matches = Matcher.Find(new Reader(pid).Read(hwnd), pid);
-            if (matches.Count != 1) return false; // Ambiguous or missing => no action.
-            var match = matches[0];
-            string key = Identity.Of(pid, match.Key());
+            string key;
+            string dialogName;
+            string language;
+            int[] dialogId;
+            using (var snap = new Reader(uia, pid).Read(hwnd))
+            {
+                if (snap.Root == null) return false;
+                var matches = Matcher.Find(snap.Root, pid);
+                if (matches.Count != 1) return false; // Ambiguous or missing => no action.
+                var match = matches[0];
+                key = Identity.Of(pid, match.Key());
+                dialogName = match.Dialog.Name;
+                language = match.Language;
+                dialogId = match.Dialog.Element.GetRuntimeId();
+            }
             long now = clock.ElapsedMilliseconds;
             Prune(observed, now);
             if (!observed.ContainsKey(key))
             {
                 observed[key] = now; Interlocked.Increment(ref Detected);
-                log.Write("DETECTED", "pid=" + pid + "; hwnd=" + hwnd + "; title=" + match.Dialog.Name + "; language=" + match.Language + "; mode=" + lease.Mode + "; Allow enabled; page content excluded");
+                log.Write("DETECTED", "pid=" + pid + "; hwnd=" + hwnd + "; title=" + dialogName + "; language=" + language + "; mode=" + lease.Mode + "; Allow enabled; page content excluded");
                 SetResult("已识别授权弹窗；" + TrayMenu.ModeText(lease.Mode) + "。尚未验证授权或 MCP 连接。", false);
                 if (Notify != null) Notify("已识别 Chrome 远程调试授权框；" + TrayMenu.ModeText(lease.Mode));
             }
@@ -524,68 +798,86 @@ namespace ChromeDevToolsAutoAllow
             }
             // Chrome can expose an enabled Allow button while its dialog still ignores presses
             // within the system double-click interval. Wait before the one permitted invocation.
-            int[] dialogId = match.Dialog.Element.GetRuntimeId();
             int settleMs = SystemInformation.DoubleClickTime + 250;
             log.Write("WAIT_BEFORE_INVOKE", "pid=" + pid + "; hwnd=" + hwnd + "; settleMs=" + settleMs);
             if (stop.WaitOne(settleMs) || !lease.Active) return true;
 
             int currentPid;
             if (!policy.Verify(hwnd, out currentPid) || currentPid != pid) return true;
-            var fresh = Matcher.Find(new Reader(pid).Read(hwnd), pid);
-            if (fresh.Count != 1 || Identity.Of(pid, fresh[0].Key()) != key ||
-                !dialogId.SequenceEqual(fresh[0].Dialog.Element.GetRuntimeId())) return false;
-            object pattern;
-            if (!lease.Active) return true;
-            if (!fresh[0].Allow.Element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern))
-            { RequireManual("NO_INVOKE_PATTERN", "按钮不支持当前调用方式，未执行授权。", null); return true; }
-            if (!lease.Active || stopping) return true;
-            // An uncertain invoke is not retried automatically (avoid duplicate approval).
-            invoked[key] = now;
-            Interlocked.Increment(ref Attempts);
-            SetResult("已发出一次按钮调用；正在只读检查弹窗状态，尚未确认授权。", false);
-            try { ((InvokePattern)pattern).Invoke(); }
-            catch (Exception e)
+            using (var freshSnap = new Reader(uia, pid).Read(hwnd))
             {
-                Interlocked.Increment(ref Errors);
-                RequireManual("INVOKE_ERROR", "按钮调用出现异常，无法确认是否生效。", e.GetType().Name + ": " + e.Message);
-                return true;
-            }
-            Interlocked.Increment(ref Invoked);
-            log.Write("INVOKE_RETURNED", "pid=" + pid + "; API returned, NOT authorization success; no second invocation will be sent");
-            string verificationError = null;
-            AutomationElement originalDialog = fresh[0].Dialog.Element;
-            DialogObservation outcome = DialogVerifier.Observe(delegate
-            {
-                // Inspect the original container, not Matcher.Find: a disabled/renamed button
-                // makes the matcher fail, but must NOT be mistaken for a closed dialog.
-                if (!Native.IsWindow(hwnd)) return DialogObservation.Gone;
-                if (Native.Pid(hwnd) != pid) return DialogObservation.Unavailable;
-                try
+                if (freshSnap.Root == null) return false;
+                var fresh = Matcher.Find(freshSnap.Root, pid);
+                if (fresh.Count != 1 || Identity.Of(pid, fresh[0].Key()) != key ||
+                    !dialogId.SequenceEqual(fresh[0].Dialog.Element.GetRuntimeId())) return false;
+                if (!lease.Active) return true;
+                object rawPattern = fresh[0].Allow.Element.GetCurrentPattern(UiaIds.InvokePattern);
+                var invokePattern = rawPattern as IUIAutomationInvokePattern;
+                if (invokePattern == null)
                 {
-                    var current = originalDialog.Current;
-                    if (current.ProcessId != pid || current.IsOffscreen) return DialogObservation.Unavailable;
-                    return DialogObservation.Visible;
+                    UiaSession.Release(rawPattern);
+                    RequireManual("NO_INVOKE_PATTERN", "按钮不支持当前调用方式，未执行授权。", null);
+                    return true;
                 }
-                catch (ElementNotAvailableException) { return DialogObservation.Gone; }
+                if (!lease.Active || stopping)
+                {
+                    UiaSession.Release(rawPattern);
+                    return true;
+                }
+                // An uncertain invoke is not retried automatically (avoid duplicate approval).
+                invoked[key] = now;
+                Interlocked.Increment(ref Attempts);
+                SetResult("已发出一次按钮调用；正在只读检查弹窗状态，尚未确认授权。", false);
+                try { invokePattern.Invoke(); }
                 catch (Exception e)
                 {
-                    verificationError = e.GetType().Name + ": " + e.Message;
-                    return DialogObservation.Unavailable;
+                    Interlocked.Increment(ref Errors);
+                    RequireManual("INVOKE_ERROR", "按钮调用出现异常，无法确认是否生效。", e.GetType().Name + ": " + e.Message);
+                    return true;
                 }
-            }, delegate(int delay) { return stop.WaitOne(delay); });
-            if (outcome == DialogObservation.Gone)
-            {
-                Interlocked.Increment(ref Dismissed);
-                SetResult("原弹窗已消失；这不证明授权获准，也不证明 MCP 已连接。", false);
-                log.Write("DIALOG_DISMISSED", "Original dialog is no longer available; approval and MCP connection remain UNVERIFIED");
-                if (Notify != null) Notify(LastResult);
+                finally { UiaSession.Release(rawPattern); }
+                Interlocked.Increment(ref Invoked);
+                log.Write("INVOKE_RETURNED", "pid=" + pid + "; API returned, NOT authorization success; no second invocation will be sent");
+                string verificationError = null;
+                IUIAutomationElement originalDialog = fresh[0].Dialog.Element;
+                DialogObservation outcome = DialogVerifier.Observe(delegate
+                {
+                    // Inspect the original container, not Matcher.Find: a disabled/renamed button
+                    // makes the matcher fail, but must NOT be mistaken for a closed dialog.
+                    if (!Native.IsWindow(hwnd)) return DialogObservation.Gone;
+                    if (Native.Pid(hwnd) != pid) return DialogObservation.Unavailable;
+                    try
+                    {
+                        if (originalDialog.get_CurrentProcessId() != pid || originalDialog.get_CurrentIsOffscreen() != 0)
+                            return DialogObservation.Unavailable;
+                        return DialogObservation.Visible;
+                    }
+                    catch (COMException e)
+                    {
+                        if (UiaSession.IsElementNotAvailable(e)) return DialogObservation.Gone;
+                        verificationError = e.GetType().Name + ": " + e.Message;
+                        return DialogObservation.Unavailable;
+                    }
+                    catch (Exception e)
+                    {
+                        verificationError = e.GetType().Name + ": " + e.Message;
+                        return DialogObservation.Unavailable;
+                    }
+                }, delegate(int delay) { return stop.WaitOne(delay); });
+                if (outcome == DialogObservation.Gone)
+                {
+                    Interlocked.Increment(ref Dismissed);
+                    SetResult("原弹窗已消失；这不证明授权获准，也不证明 MCP 已连接。", false);
+                    log.Write("DIALOG_DISMISSED", "Original dialog is no longer available; approval and MCP connection remain UNVERIFIED");
+                    if (Notify != null) Notify(LastResult);
+                }
+                else if (outcome == DialogObservation.Cancelled)
+                    SetResult("程序停止，结果检查已取消；授权结果未知。", false);
+                else RequireManual("UNCONFIRMED", outcome == DialogObservation.Visible
+                    ? "按钮接口返回后，授权弹窗仍然存在；没有确认授权成功。"
+                    : "无法可靠读取原弹窗的状态；没有确认授权成功。", verificationError);
+                return true;
             }
-            else if (outcome == DialogObservation.Cancelled)
-                SetResult("程序停止，结果检查已取消；授权结果未知。", false);
-            else RequireManual("UNCONFIRMED", outcome == DialogObservation.Visible
-                ? "按钮接口返回后，授权弹窗仍然存在；没有确认授权成功。"
-                : "无法可靠读取原弹窗的状态；没有确认授权成功。", verificationError);
-            return true;
         }
         private void SetResult(string message, bool manual)
         {

@@ -9,7 +9,6 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using System.Windows.Automation;
 using System.Windows.Forms;
 
 namespace ChromeDevToolsAutoAllow
@@ -25,9 +24,9 @@ namespace ChromeDevToolsAutoAllow
         }
         private static Node Example(bool zh)
         {
-            return N(zh ? "要允许远程调试吗？" : "Allow remote debugging?", ControlType.Window.Id,
-                N(zh ? "外部应用请求完全控制；包括 Cookie。请只使用受信任的应用。" : "An external app requests full control, including cookies. Use trusted apps only.", ControlType.Text.Id),
-                N(zh ? "允许" : "Allow", ControlType.Button.Id), N(zh ? "取消" : "Cancel", ControlType.Button.Id));
+            return N(zh ? "要允许远程调试吗？" : "Allow remote debugging?", UiaIds.Window,
+                N(zh ? "外部应用请求完全控制；包括 Cookie。请只使用受信任的应用。" : "An external app requests full control, including cookies. Use trusted apps only.", UiaIds.Text),
+                N(zh ? "允许" : "Allow", UiaIds.Button), N(zh ? "取消" : "Cancel", UiaIds.Button));
         }
         internal static int Run(string folder, bool includeIntegration)
         {
@@ -42,14 +41,14 @@ namespace ChromeDevToolsAutoAllow
                     n = Example(false); n.Children[0].Name = "A random Allow button"; Check(Matcher.Find(n, 123).Count == 0, "Require full-control warning tokens");
                     n = Example(false); n.Children[1].Enabled = false; Check(Matcher.Find(n, 123).Count == 0, "Reject disabled Allow");
                     n = Example(false); n.Children[1].Visible = false; Check(Matcher.Find(n, 123).Count == 0, "Reject hidden Allow");
-                    n = Example(false); n.Children.Add(N("Allow", ControlType.Button.Id)); Check(Matcher.Find(n, 123).Count == 0, "Reject ambiguous Allow buttons");
+                    n = Example(false); n.Children.Add(N("Allow", UiaIds.Button)); Check(Matcher.Find(n, 123).Count == 0, "Reject ambiguous Allow buttons");
                     n = Example(false); n.Children.RemoveAt(2); Check(Matcher.Find(n, 123).Count == 0, "Require Cancel button");
                     n = Example(false); n.Children[1].Pid = 124; Check(Matcher.Find(n, 123).Count == 0, "Reject mixed process tree");
-                    n = N("page", ControlType.Document.Id, Example(false)); Check(Matcher.Find(n, 123).Count == 0, "Reject webpage ARIA spoof");
+                    n = N("page", UiaIds.Document, Example(false)); Check(Matcher.Find(n, 123).Count == 0, "Reject webpage ARIA spoof");
                     n = Example(false); n.Visible = false; Check(Matcher.Find(n, 123).Count == 0, "Reject invisible dialog");
                     n = Example(false); n.Children[1].Name = "Always Allow"; Check(Matcher.Find(n, 123).Count == 0, "Require exact Allow name");
-                    n = Example(false); n.Children.Insert(0, N(n.Name, ControlType.Text.Id)); n.Name = ""; Check(Matcher.Find(n, 123).Count == 1, "Support native title label");
-                    n = N("browser", ControlType.Window.Id, Example(false), Example(true)); Check(Matcher.Find(n, 123).Count == 2, "Ambiguous multiple dialogs remain ambiguous");
+                    n = Example(false); n.Children.Insert(0, N(n.Name, UiaIds.Text)); n.Name = ""; Check(Matcher.Find(n, 123).Count == 1, "Support native title label");
+                    n = N("browser", UiaIds.Window, Example(false), Example(true)); Check(Matcher.Find(n, 123).Count == 2, "Ambiguous multiple dialogs remain ambiguous");
                     Check(Identity.Of(123, "42.1.2") == Identity.Of(123, "42.1.2"), "Same UIA button through different HWNDs shares one dedup key");
                     Check(Identity.Of(123, "42.1.2") != Identity.Of(124, "42.1.2"), "Dedup separates processes");
                     Check(Identity.Of(123, "42.1.2") != Identity.Of(123, "42.1.3"), "Dedup separates distinct buttons");
@@ -58,6 +57,8 @@ namespace ChromeDevToolsAutoAllow
                     IconTests();
                     PermanentModeTests(folder);
                     VerificationTests();
+                    AssemblyDependencyTests();
+                    EventFilterTests();
                     if (includeIntegration)
                     {
                     Integration(folder, ApprovalMode.Permanent, "input-protection");
@@ -67,11 +68,115 @@ namespace ChromeDevToolsAutoAllow
                     Integration(folder, ApprovalMode.Temporary, "close");
                     Integration(folder, ApprovalMode.Temporary, "delayed-close");
                     Integration(folder, ApprovalMode.Temporary, "disable-button");
+                    MemoryStabilityTest(folder);
                     }
                     log.Write("RESULT", "PASS; checks=" + passed + "; suite=" + (includeIntegration ? "full" : "unit") + "; real Chrome permissions were NOT clicked");
                     return 0;
                 }
                 catch (Exception e) { log.Write("RESULT", e.ToString()); return 1; }
+            }
+        }
+        private static void AssemblyDependencyTests()
+        {
+            var refs = typeof(Program).Assembly.GetReferencedAssemblies().Select(a => a.Name).ToArray();
+            Check(!refs.Contains("UIAutomationClient"), "Production EXE does not reference legacy UIAutomationClient");
+            Check(!refs.Contains("UIAutomationTypes"), "Production EXE does not reference legacy UIAutomationTypes");
+            Check(!refs.Contains("WindowsBase"), "Production EXE does not reference WPF WindowsBase");
+            Check(!refs.Contains("PresentationCore"), "Production EXE does not reference WPF PresentationCore");
+        }
+        private static void EventFilterTests()
+        {
+            bool retries;
+            Check(!EventFilter.ShouldEnqueue(0x800C, 0, 0, "GitHub - Google Chrome", out retries), "Ordinary Chrome tab title change does not trigger UIA scan");
+            Check(EventFilter.ShouldEnqueue(0x800C, 0, 0, "Allow remote debugging?", out retries) && retries, "Matching English dialog title change enqueues with retries");
+            Check(EventFilter.ShouldEnqueue(0x800C, 0, 0, "要允许远程调试吗？", out retries) && retries, "Matching Chinese dialog title change enqueues with retries");
+            Check(!EventFilter.ShouldEnqueue(0x800C, 1, 0, "Allow remote debugging?", out retries), "Child object name change is ignored");
+            Check(!EventFilter.ShouldEnqueue(0x800C, 0, 1, "Allow remote debugging?", out retries), "Non-zero child name change is ignored");
+            Check(EventFilter.ShouldEnqueue(0x0003, 0, 0, "", out retries) && !retries, "Foreground switch runs a single scan without multi-step retries");
+            Check(EventFilter.ShouldEnqueue(0x0010, 0, 0, "", out retries) && retries, "Dialog start event enqueues with retries");
+            Check(EventFilter.ShouldEnqueue(0x8002, 0, 0, "", out retries) && retries, "Window show event enqueues with retries");
+            Check(EventFilter.ShouldEnqueue(0x8002, -4, 0, "", out retries) && retries, "Client show event enqueues with retries");
+            Check(!EventFilter.ShouldEnqueue(0x8002, 1, 0, "", out retries), "Unrelated sub-object show event is ignored");
+        }
+        private static void MemoryStabilityTest(string folder)
+        {
+            string marker = System.IO.Path.Combine(folder, "mem-" + Guid.NewGuid().ToString("N") + ".marker");
+            string exe = Process.GetCurrentProcess().MainModule.FileName;
+            var psi = new ProcessStartInfo(exe, "--fixture \"" + marker + "\"") { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
+            using (var child = Process.Start(psi))
+            {
+                try
+                {
+                    IntPtr hwnd = IntPtr.Zero;
+                    var wait = Stopwatch.StartNew();
+                    while (wait.ElapsedMilliseconds < 8000 && hwnd == IntPtr.Zero)
+                    {
+                        Native.EnumWindows(delegate(IntPtr h, IntPtr unused)
+                        {
+                            if (Native.IsWindowVisible(h) && Native.Pid(h) == child.Id && Matcher.Title(Native.WindowText(h)))
+                            {
+                                hwnd = h;
+                                return false;
+                            }
+                            return true;
+                        }, IntPtr.Zero);
+                        if (hwnd == IntPtr.Zero) Thread.Sleep(50);
+                    }
+                    Check(hwnd != IntPtr.Zero, "Memory stability fixture window appeared");
+                    long deltaBytes = 0;
+                    int matchedScans = 0;
+                    Exception workerError = null;
+                    var t = new Thread(delegate()
+                    {
+                        try
+                        {
+                            using (var uia = new UiaSession())
+                            {
+                                bool ready = false;
+                                var readyWait = Stopwatch.StartNew();
+                                while (readyWait.ElapsedMilliseconds < 3000)
+                                {
+                                    using (var snap = new Reader(uia, child.Id).Read(hwnd))
+                                    {
+                                        if (snap.Root != null && Matcher.Find(snap.Root, child.Id).Count == 1) { ready = true; break; }
+                                    }
+                                    Thread.Sleep(50);
+                                }
+                                if (!ready) throw new Exception("Fixture dialog UIA tree did not become ready.");
+                                for (int i = 0; i < 20; i++)
+                                {
+                                    using (var snap = new Reader(uia, child.Id).Read(hwnd))
+                                    {
+                                        if (snap.Root == null || Matcher.Find(snap.Root, child.Id).Count != 1)
+                                            throw new Exception("Warmup scan failed to match dialog.");
+                                    }
+                                }
+                                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                                long startPm = Process.GetCurrentProcess().PrivateMemorySize64;
+                                for (int i = 0; i < 120; i++)
+                                {
+                                    using (var snap = new Reader(uia, child.Id).Read(hwnd))
+                                    {
+                                        if (snap.Root != null && Matcher.Find(snap.Root, child.Id).Count == 1) matchedScans++;
+                                    }
+                                }
+                                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                                deltaBytes = Process.GetCurrentProcess().PrivateMemorySize64 - startPm;
+                            }
+                        }
+                        catch (Exception ex) { workerError = ex; }
+                    });
+                    t.SetApartmentState(ApartmentState.MTA);
+                    t.Start();
+                    while (t.IsAlive) { Application.DoEvents(); Thread.Sleep(20); }
+                    if (workerError != null) throw workerError;
+                    Check(matchedScans == 120, "All 120 COM UIA3 scans matched the cross-process dialog");
+                    Check(deltaBytes < 5L * 1024 * 1024, "120 cross-process COM UIA3 scans stay under 5 MB private memory delta (actual=" + (deltaBytes / 1024) + " KB)");
+                }
+                finally
+                {
+                    if (!child.HasExited) { child.CloseMainWindow(); if (!child.WaitForExit(2000)) child.Kill(); }
+                }
             }
         }
         private static void VerificationTests()
