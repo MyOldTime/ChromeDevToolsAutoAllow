@@ -1,36 +1,56 @@
-# ChromeDevToolsAutoAllow
+<p align="center"><img src="../assets/app-1024.png" width="96" alt="ChromeDevToolsAutoAllow icon"></p>
 
-A Windows x64 tray utility for observing Chrome's native remote-debugging consent dialog, with explicitly user-enabled temporary and persistent modes.
+<h1 align="center">ChromeDevToolsAutoAllow</h1>
 
-**Security warning:** remote debugging can expose browser sessions and page control. The dialog does not identify the requesting client reliably; this program cannot guarantee that a request comes from Chrome DevTools MCP. It is not affiliated with Google or the Chrome DevTools MCP project.
+<p align="center">Event-driven Windows x64 tray helper for Chrome's native remote-debugging consent dialog · Observe-only by default</p>
 
-## Why this project exists
+<p align="center">
+  <a href="https://github.com/MyOldTime/ChromeDevToolsAutoAllow/releases/latest"><img src="https://img.shields.io/github/v/release/MyOldTime/ChromeDevToolsAutoAllow" alt="Release"></a>
+  <a href="https://github.com/MyOldTime/ChromeDevToolsAutoAllow/actions/workflows/ci.yml"><img src="https://github.com/MyOldTime/ChromeDevToolsAutoAllow/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6" alt="Windows x64">
+  <img src="https://img.shields.io/badge/.NET%20Framework-4.8-512BD4" alt=".NET Framework 4.8">
+  <a href="../LICENSE"><img src="https://img.shields.io/github/license/MyOldTime/ChromeDevToolsAutoAllow" alt="MIT License"></a>
+</p>
 
-This project grew out of a practical development workflow: using Chrome DevTools MCP on a personal Windows development machine to inspect pages and debug issues in an already-open Chrome session.
+<p align="center">
+  <a href="../README.md">中文</a> ·
+  <a href="USER_GUIDE.md">User Guide</a> ·
+  <a href="DEVELOPMENT.md">Development</a> ·
+  <a href="../SECURITY.md">Security</a> ·
+  <a href="../CHANGELOG.md">Changelog</a>
+</p>
 
-In the `--autoConnect` flow for an existing session, Chrome asks the user to allow a remote-debugging connection. This is a security confirmation, not evidence of a broken MCP configuration. Repeated connection requests during development can mean repeatedly switching back to Chrome to click **Allow**; an unnoticed prompt can leave the task waiting for permission.
+---
 
-ChromeDevToolsAutoAllow reduces that repeated manual confirmation. It is a separate C# tray utility, not a replacement for Chrome DevTools MCP. It observes by default and only attempts to handle matching native consent dialogs after the user explicitly enables automatic mode. It does not modify Chrome or configure or start an MCP server.
+## Why it exists
 
-The target is Chrome's native remote-debugging consent dialog, not webpage logins, cookie notices or website permission prompts. See [Chrome's explanation of connecting to an existing browser session](https://developer.chrome.com/blog/chrome-devtools-mcp-debug-your-browser-session) for context. Not every MCP connection mode or individual tool call uses this consent flow.
+When connecting to an existing browser session via Chrome DevTools MCP (`--autoConnect`), Chrome displays a native **"Allow remote debugging?"** security dialog (see [Chrome's session debugging guide](https://developer.chrome.com/blog/chrome-devtools-mcp-debug-your-browser-session)). During iterative debugging, repeatedly switching back to Chrome to click **Allow** interrupts your flow.
 
-## What it helps with
-
-| Situation | How this utility helps |
-| --- | --- |
-| A connection is waiting for someone to switch to Chrome and click Allow | While running with user-enabled automatic mode, it recognizes matching dialogs and attempts to invoke the Allow button. |
-| Some sessions are short; others involve repeated connections | Choose a temporary 10-minute mode or a saved persistent preference, and stop from the tray. Persistent mode does not mean automatic startup or operation after exit. |
-| It is unclear whether the dialog was detected or an attempt had an effect | Tray status and logs show results. Bounded read-only checks follow an attempt; an unconfirmed outcome stops automatic mode instead of repeatedly clicking. |
-
-Use it only in a local development environment you control and whose debugging requests you are willing to approve. It is not a general-purpose popup clicker or a fix for MCP installation, configuration, network or protocol problems. **Matching a Chrome dialog does not authenticate its requester, and a dismissed dialog does not prove MCP connectivity.** If each requester must be reviewed, keep observe-only mode and approve manually.
+**ChromeDevToolsAutoAllow** is a small C# tray utility that detects and optionally invokes that native consent dialog once you explicitly enable automatic mode. It targets only Chrome's native debugging prompt (never webpage logins, cookie banners, or site permissions), and does not configure, start, or replace an MCP server.
 
 ## Quick start
 
-Download the Windows ZIP from this repository's Releases page, extract it into a writable folder and run `ChromeDevToolsAutoAllow.exe`. Requires .NET Framework 4.8. A clean installation is observe-only. No startup task or service is installed.
+1. Download the latest `ChromeDevToolsAutoAllow-v*-windows-x64.zip` from [Releases](https://github.com/MyOldTime/ChromeDevToolsAutoAllow/releases/latest).
+2. Extract to a writable folder and run `ChromeDevToolsAutoAllow.exe` (Windows x64, .NET Framework 4.8; portable, no installer, no startup task, no elevation).
+3. It starts in **observe-only** mode. Right-click the tray icon to arm **10-minute** or **persistent** auto-allow, inspect status/logs, or stop immediately.
 
-Exit an older ChromeConsentGuard instance first. The new project intentionally shares its legacy single-instance mutex to prevent concurrent operation.
+> [!WARNING]
+> Chrome's consent dialog does not reliably identify the requesting client. When automatic mode is enabled, matching debugging requests from other local processes may also be approved. **Use only in local development environments you control and trust.**
 
-## Build and test
+## Features
+
+- **Event-driven & memory-safe**: Uses `SetWinEventHook` and a dedicated MTA thread backed by native COM UIA3 (`CUIAutomation` + `CacheRequest`) with deterministic COM cleanup—no periodic window polling and no native UIA heap growth.
+- **Strict verification & webpage isolation**: Checks the target `chrome.exe` path, native window class, bilingual title/warning text, and paired `Allow` / `Cancel` buttons while pruning `Document` and renderer nodes to prevent webpage ARIA spoofing.
+- **Three operating modes**: Observe-only by default; 10-minute temporary lease; or saved persistent preference (`settings.ini`, bound to the exact Chrome executable path).
+- **Per-button dedup without input fallback**: Deduplicates by process and UIA `RuntimeId` with a single `InvokePattern` call—never retries or falls back to synthetic mouse/keyboard input.
+- **Bounded post-invoke checks**: Runs read-only checks after invocation and disarms automatic mode for manual handling if the outcome is unconfirmed.
+- **Standalone binary**: Embedded multi-resolution app/tray icons with zero NuGet dependencies.
+
+![Icon preview](../assets/icon-preview.png)
+
+## Build & test
+
+From the repository root in Windows PowerShell (uses the built-in .NET Framework C# compiler; no .NET SDK required):
 
 ```powershell
 .\scripts\build.ps1
@@ -39,19 +59,16 @@ Exit an older ChromeConsentGuard instance first. The new project intentionally s
 .\scripts\release.ps1 -IncludeSource
 ```
 
-The build uses the Windows .NET Framework compiler without NuGet dependencies. The full test suite uses synthetic cross-process WinForms fixtures, never a real Chrome permission prompt. CI runs the non-interactive suite only.
+- `v1.1.0` passed all **155** local checks, including **86** CI-safe unit checks and cross-process WinForms/WPF fixture tests (plus a 120-iteration COM UIA3 memory-stability check). Tests never interact with a real Chrome prompt.
+- Previously, `v1.0.1` succeeded across 3 consecutive connections with Chrome 156.0.8078.80 and Chrome DevTools MCP 1.12.0 (`--autoConnect` / `list_pages`); live Chrome authorization was not re-run for `v1.1.0`.
 
-The v1.1.0 Windows test suite passed all 155 checks, including 86 unit checks and a cross-process COM UIA3 memory-stability regression check (no real Chrome authorization was clicked in this run). In an earlier v1.0.1 test profile on Chrome 156.0.8078.80, three debugging connections succeeded and Chrome DevTools MCP 1.12.0 returned the test page through `--autoConnect` and `list_pages`.
+## Security boundaries & limits
 
-## Behavior and limits
+- `INVOKE_RETURNED` and `DIALOG_DISMISSED` only record that the API returned or the dialog disappeared; neither proves authorization success or MCP connectivity.
+- A single run stops defensively after **256** distinct invocation attempts. Exiting the tray app does not revoke an active Chrome debugging session.
+- Chrome UI/copy changes or an unresponsive UIA provider can prevent detection or require manual confirmation.
+- Shares the legacy `Local\ChromeConsentGuard.Observer.v1` single-instance mutex; exit any running `ChromeConsentGuard` tray instance before launching.
 
-- Event-driven WinEvent hooks, dedicated MTA native COM UIA3 worker (`CUIAutomation` + `CacheRequest` with deterministic COM release), no periodic window scan.
-- Exact executable/window/dialog checks; webpage Document nodes are excluded.
-- Default observe-only; temporary and persistent modes require the user's in-app confirmation.
-- One attempt per UIA button identity; no mouse, keyboard, or repeated-input fallback.
-- An unconfirmed result stops automatic mode and asks for manual handling.
-- API completion does not prove authorization. Dialog disappearance does not prove MCP connectivity.
-- Normal exit preserves a saved persistent preference. Stop clears it. File-write failures are reported.
-- No elevation, Chrome configuration edits, or automatic startup. Stopping the tool does not revoke an existing debugging session.
+## License
 
-See [security policy](../SECURITY.md), [contributing](../CONTRIBUTING.md) and [release notes](releases/v1.0.1.md). Licensed under [MIT](../LICENSE). Icons are original project artwork.
+Released under the [MIT License](../LICENSE). See [v1.1.0 release notes](releases/v1.1.0.md) and [contributing guide](../CONTRIBUTING.md). Not affiliated with Google or Chrome DevTools MCP; icons are original artwork.
